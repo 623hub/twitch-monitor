@@ -4,9 +4,11 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>直播監視台</title>
+<script>try{var t=localStorage.getItem("tw_theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
-:root{--bg:#14161a;--panel:#1d2025;--ink:#e8e6e1;--dim:#8b9099;--live:#ff4d4d;--line:#2a2e35}
-@media (prefers-color-scheme:light){:root{--bg:#eceae5;--panel:#fff;--ink:#1b1d21;--dim:#666b73;--line:#d8d5cd}}
+:root{color-scheme:dark;--bg:#14161a;--panel:#1d2025;--ink:#e8e6e1;--dim:#8b9099;--live:#ff4d4d;--line:#2a2e35;--wall:rgba(18,20,24,.8);--wall-ink:#f1efe9;--wall-sub:#b4b8c0}
+@media (prefers-color-scheme:light){:root:not([data-theme="dark"]){color-scheme:light;--bg:#eceae5;--panel:#fff;--ink:#1b1d21;--dim:#666b73;--line:#d8d5cd;--wall:rgba(255,255,255,.82);--wall-ink:#111;--wall-sub:#444}}
+:root[data-theme="light"]{color-scheme:light;--bg:#eceae5;--panel:#fff;--ink:#1b1d21;--dim:#666b73;--line:#d8d5cd;--wall:rgba(255,255,255,.82);--wall-ink:#111;--wall-sub:#444}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Noto Sans TC",system-ui,sans-serif}
 header{padding:20px 24px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line)}
@@ -26,8 +28,11 @@ main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,m
 .off{color:var(--dim);background:var(--panel)}
 .thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
 .cover{background:rgba(0,0,0,.4);color:#fff}
-.wall{background:rgba(255,255,255,.82);color:#111;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
-.cd{font-size:13px;color:#444}
+.wall{background:var(--wall);color:var(--wall-ink);-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.cd{font-size:13px;color:var(--wall-sub)}
+.right{display:flex;align-items:baseline;gap:14px}
+#theme{background:none;color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:3px 12px;font:inherit;font-size:13px;cursor:pointer}
+#theme:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
 .wall a{background:#9146ff;color:#fff;text-decoration:none;padding:10px 22px;border-radius:4px;font-weight:700}
 .left{font-size:12px;color:var(--dim)}
 .play{background:#9146ff;color:#fff;border:0;border-radius:4px;padding:10px 24px;font:inherit;font-weight:700;cursor:pointer}
@@ -38,7 +43,7 @@ main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,m
 </style>
 </head>
 <body>
-<header><h1>直播監視台</h1><span id="stamp">載入中…</span></header>
+<header><h1>直播監視台</h1><span class="right"><span id="stamp">載入中…</span><button id="theme" type="button"></button></span></header>
 <main id="grid"></main>
 
 <script>
@@ -48,6 +53,17 @@ const POLL_MS    = 5 * 60 * 1000;   // 固定 5 分鐘，使用者無法改變
 const LIMIT_SEC  = 60;              // 每個頻道可看 1 分鐘
 const COOLDOWN_MIN = 30;            // 試看用完後，幾分鐘自動恢復
 /* ================= */
+
+const root = document.documentElement, themeBtn = document.getElementById("theme");
+const effective = () => root.dataset.theme || (matchMedia("(prefers-color-scheme: light)").matches ? "light" : "dark");
+const paintBtn = () => { themeBtn.textContent = effective()==="dark" ? "日間模式" : "夜間模式"; };
+themeBtn.onclick = () => {
+  const next = effective()==="dark" ? "light" : "dark";
+  root.dataset.theme = next;
+  try{ localStorage.setItem("tw_theme", next); }catch(e){}
+  paintBtn();
+};
+paintBtn();
 
 const grid = document.getElementById("grid");
 const cards = {};            // login -> {el, state}
