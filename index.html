@@ -180,7 +180,7 @@ async function poll(){
       c.el.querySelector(".game").textContent = c.live ? (games[c.ch.login] || "") : "";
     }
     document.getElementById("stamp").textContent =
-      "資料時間 " + new Date(d.updated).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"});
+      "每5分鐘更新一次，資料時間 " + new Date(d.updated).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"});
     render();
   }catch(e){
     document.getElementById("stamp").textContent = "資料暫時無法取得";
