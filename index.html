@@ -22,9 +22,12 @@ main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,m
 .tag.on{background:var(--live);border-color:var(--live);color:#fff}
 .stage{position:relative;aspect-ratio:16/9;background:#000}
 .stage iframe{position:absolute;inset:0;width:100%;height:100%;border:0}
-.off,.wall{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:16px}
+.off,.wall,.cover{position:absolute;inset:0;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;text-align:center;padding:16px}
 .off{color:var(--dim);background:var(--panel)}
-.wall{background:#fff;color:#111}
+.thumb{position:absolute;inset:0;width:100%;height:100%;object-fit:cover}
+.cover{background:rgba(0,0,0,.4);color:#fff}
+.wall{background:rgba(255,255,255,.82);color:#111;-webkit-backdrop-filter:blur(4px);backdrop-filter:blur(4px)}
+.cd{font-size:13px;color:#444}
 .wall a{background:#9146ff;color:#fff;text-decoration:none;padding:10px 22px;border-radius:4px;font-weight:700}
 .left{font-size:12px;color:var(--dim)}
 .play{background:#9146ff;color:#fff;border:0;border-radius:4px;padding:10px 24px;font:inherit;font-weight:700;cursor:pointer}
@@ -43,7 +46,7 @@ main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,m
 const STATUS_URL = "status.json";   // 由 GAS 寫進 repo 的檔案
 const POLL_MS    = 5 * 60 * 1000;   // 固定 5 分鐘，使用者無法改變
 const LIMIT_SEC  = 60;              // 每個頻道可看 1 分鐘
-const RESET_HRS  = 6;               // 看完後幾小時才重新給試看時間
+const COOLDOWN_MIN = 30;            // 試看用完後，幾分鐘自動恢復
 /* ================= */
 
 const grid = document.getElementById("grid");
@@ -59,20 +62,29 @@ const store = {
   load(){ try{ return JSON.parse(localStorage.getItem(KEY)) || {}; }catch(e){ return {}; } },
   save(o){ try{ localStorage.setItem(KEY, JSON.stringify(o)); }catch(e){} }
 };
+function cooldownLeft(o){            // 剩餘冷卻毫秒數
+  if(!o || o.s < LIMIT_SEC) return 0;
+  return Math.max(0, COOLDOWN_MIN*60e3 - (Date.now() - (o.x || o.t || 0)));
+}
 function used(login){
   const o = store.load()[login];
   if(!o) return 0;
-  if(Date.now() - o.t > RESET_HRS*3600e3 && o.s >= LIMIT_SEC) return 0;
+  if(o.s >= LIMIT_SEC && cooldownLeft(o) === 0) return 0;   // 冷卻結束，自動恢復
   return o.s;
 }
 function addUsed(login, sec){
-  const all = store.load(), o = all[login] || {s:0,t:Date.now()};
-  if(o.s >= LIMIT_SEC && Date.now() - o.t > RESET_HRS*3600e3){ o.s = 0; }
-  if(o.s === 0) o.t = Date.now();
+  const all = store.load();
+  let o = all[login];
+  if(!o || (o.s >= LIMIT_SEC && cooldownLeft(o) === 0)) o = {s:0, t:Date.now()};
   o.s = Math.min(LIMIT_SEC, o.s + sec);
+  if(o.s >= LIMIT_SEC) o.x = Date.now();                    // 記下用完的時間點
   all[login] = o; store.save(all);
   return o.s;
 }
+const LOGIN_OK = /^[a-z0-9_]{3,25}$/;
+let bucketNow = Math.floor(Date.now()/POLL_MS);
+const thumb = c => `<img class="thumb" alt="" src="https://static-cdn.jtvnw.net/previews-ttv/live_user_${c.ch.login}-640x360.jpg?b=${bucketNow}" onerror="this.remove()">`;
+const fmt = ms => { const s = Math.ceil(ms/1000); return Math.floor(s/60) + ":" + String(s%60).padStart(2,"0"); };
 
 function build(ch){
   const el = document.createElement("section");
@@ -97,7 +109,7 @@ function setMode(c, mode){
   c.el.classList.toggle("mini", mode==="off");
   c.el.style.order = mode==="off" ? 1 : 0;   // 直播中的排前面
   if(mode==="ready"){
-    stage.innerHTML = `<div class="off"><div>直播中</div><button class="play" type="button">點擊試看 ${LIMIT_SEC} 秒</button></div>`;
+    stage.innerHTML = thumb(c) + `<div class="cover"><div>直播中</div><button class="play" type="button">點擊試看 ${LIMIT_SEC} 秒</button></div>`;
     stage.querySelector(".play").onclick = ()=>{ c.started = true; render(); };
   }else if(mode==="off"){
     stage.innerHTML = `<div class="off">目前沒有開播</div>`;
@@ -108,7 +120,7 @@ function setMode(c, mode){
     f.setAttribute("allow","autoplay; fullscreen");
     stage.innerHTML = ""; stage.appendChild(f);
   }else{ // wall：直接移除 iframe，串流也會一併停止
-    stage.innerHTML = `<div class="wall"><div>試看時間已結束</div>
+    stage.innerHTML = thumb(c) + `<div class="wall"><div>試看時間已用完</div><div class="cd"></div>
       <a target="_blank" rel="noopener" href="https://www.twitch.tv/${c.ch.login}">前往 ${c.ch.name||c.ch.login} 的頻道繼續觀看</a></div>`;
   }
 }
@@ -120,6 +132,10 @@ function render(){
     if(c.started && !c.visible) c.started = false;   // 捲出畫面就卸載播放器，需重新點擊
     setMode(c, rest <= 0 ? "wall" : (c.started ? "play" : "ready"));
     c.el.querySelector(".left").textContent = rest > 0 ? `剩 ${Math.ceil(rest)} 秒` : "";
+    if(rest <= 0){
+      const left = cooldownLeft(store.load()[c.ch.login]);
+      c.el.querySelector(".cd").textContent = `${fmt(left)} 後可再試看`;
+    }
   }
 }
 
@@ -140,9 +156,11 @@ async function poll(){
     const d = await r.json();
     const liveSet = new Set(d.live || []);
     const games = d.games || {};
-    (d.channels || []).forEach(ch=>{ if(!cards[ch.login]) build(ch); });
+    bucketNow = bucket;
+    (d.channels || []).forEach(ch=>{ if(LOGIN_OK.test(ch.login) && !cards[ch.login]) build(ch); });
     for(const c of Object.values(cards)){
       c.live = liveSet.has(c.ch.login);
+      c.el.querySelectorAll(".thumb").forEach(i=>{ i.src = i.src.replace(/\?b=\d+/, "?b="+bucket); });
       c.el.querySelector(".game").textContent = c.live ? (games[c.ch.login] || "") : "";
     }
     document.getElementById("stamp").textContent =
