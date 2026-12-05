@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>人鬼師徒直播監視器</title>
+<title>人鬼師徒監視器</title>
 <script>try{var t=localStorage.getItem("tw_theme");if(t==="dark"||t==="light")document.documentElement.dataset.theme=t}catch(e){}</script>
 <style>
 :root{color-scheme:dark;--bg:#14161a;--panel:#1d2025;--ink:#e8e6e1;--dim:#8b9099;--live:#ff4d4d;--line:#2a2e35;--wall:rgba(18,20,24,.8);--wall-ink:#f1efe9;--wall-sub:#b4b8c0}
@@ -14,7 +14,16 @@ body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.6 "Noto Sans TC"
 header{padding:20px 24px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;border-bottom:1px solid var(--line)}
 h1{margin:0;font-size:20px;font-weight:700;letter-spacing:.04em}
 #stamp{color:var(--dim);font-size:13px}
-main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))}
+[hidden]{display:none!important}
+#tabs{display:flex;gap:8px;flex-wrap:wrap;padding:16px 24px 0}
+#tabs button{background:none;color:var(--ink);border:1px solid var(--line);border-radius:99px;padding:5px 14px;font:inherit;font-size:14px;cursor:pointer}
+#tabs button[aria-pressed="true"]{background:var(--ink);color:var(--bg);border-color:var(--ink)}
+#tabs button:focus-visible{outline:2px solid var(--ink);outline-offset:2px}
+main{padding:0 24px 32px}
+.group{margin-top:26px}
+.group h2{margin:0 0 12px;font-size:17px;font-weight:700;display:flex;gap:10px;align-items:baseline}
+.group h2 small{font-weight:400;color:var(--dim);font-size:13px}
+.cards{display:grid;gap:20px;grid-template-columns:repeat(auto-fill,minmax(min(100%,420px),1fr))}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:6px;overflow:hidden}
 .bar{display:flex;justify-content:space-between;align-items:center;padding:10px 14px;gap:8px}
 .name{font-weight:700;text-decoration:none;color:var(--ink)}
@@ -43,7 +52,8 @@ main{padding:24px;display:grid;gap:20px;grid-template-columns:repeat(auto-fill,m
 </style>
 </head>
 <body>
-<header><h1>人鬼師徒直播監視器</h1><span class="right"><span id="stamp">載入中…</span><button id="theme" type="button"></button></span></header>
+<header><h1>人鬼師徒監視器</h1><span class="right"><span id="stamp">載入中…</span><button id="theme" type="button"></button></span></header>
+<nav id="tabs" hidden></nav>
 <main id="grid"></main>
 
 <script>
@@ -67,6 +77,18 @@ paintBtn();
 
 const grid = document.getElementById("grid");
 const cards = {};            // login -> {el, state}
+const tabsEl = document.getElementById("tabs");
+const groups = {};           // 組名 -> {sec, box, small}
+let groupOrder = [], view = null, tabSig = "";   // view=null 代表顯示全部
+const gLabel = g => g || "其他";
+function groupEl(g){
+  if(groups[g]) return groups[g];
+  const sec = document.createElement("section");
+  sec.className = "group";
+  sec.innerHTML = `<h2><span></span><small></small></h2><div class="cards"></div>`;
+  sec.querySelector("span").textContent = gLabel(g);
+  return groups[g] = {sec, box: sec.querySelector(".cards"), small: sec.querySelector("small")};
+}
 const KEY = "tw_watch_v1";
 // 只有捲到畫面內的卡片才會載入播放器、才會扣時間（24 個同時載入手機會卡死）
 const io = new IntersectionObserver(es=>{
@@ -110,9 +132,8 @@ function build(ch){
     <div class="stage"><div class="off">目前沒有開播</div></div>`;
   el.querySelector(".name").textContent = ch.name || ch.login;
   el.querySelector(".name").href = "https://www.twitch.tv/" + ch.login;
-  grid.appendChild(el);
   el.dataset.login = ch.login;
-  cards[ch.login] = {el, ch, live:false, mode:"", visible:false, started:false};
+  cards[ch.login] = {el, ch, group:ch.group||"", live:false, mode:"", visible:false, started:false};
   io.observe(el);
 }
 
@@ -141,6 +162,68 @@ function setMode(c, mode){
   }
 }
 
+// 依 Sheet 順序排列分組與卡片；已停用的頻道會移除。只在位置不對時才搬動，避免播放中的 iframe 被重新載入
+function layout(list){
+  const valid = list.filter(ch => LOGIN_OK.test(ch.login));
+  const keep = new Set(valid.map(ch => ch.login));
+  for(const k of Object.keys(cards)) if(!keep.has(k)){ io.unobserve(cards[k].el); cards[k].el.remove(); delete cards[k]; }
+  const order = [];
+  valid.forEach(ch=>{
+    const g = (ch.group||"").slice(0,20);
+    if(!order.includes(g)) order.push(g);
+    if(!cards[ch.login]) build(ch);
+    const c = cards[ch.login];
+    c.ch = ch; c.group = g;
+    c.el.querySelector(".name").textContent = ch.name || ch.login;
+    const box = groupEl(g).box;
+    if(c.el.parentNode !== box) box.appendChild(c.el);
+  });
+  const last = {};
+  valid.forEach(ch=>{
+    const c = cards[ch.login], box = groups[c.group].box, prev = last[c.group] || null;
+    if(c.el.previousElementSibling !== prev) box.insertBefore(c.el, prev ? prev.nextSibling : box.firstChild);
+    last[c.group] = c.el;
+  });
+  Object.keys(groups).forEach(g=>{ if(!order.includes(g)){ groups[g].sec.remove(); delete groups[g]; } });
+  let prevSec = null;
+  order.forEach(g=>{
+    const s = groups[g].sec;
+    if(s.parentNode !== grid || s.previousElementSibling !== prevSec) grid.insertBefore(s, prevSec ? prevSec.nextSibling : grid.firstChild);
+    prevSec = s;
+  });
+  groupOrder = order;
+  if(view !== null && !order.includes(view)) view = null;
+}
+
+function renderGroups(){
+  const all = Object.values(cards);
+  const info = groupOrder.map(g=>{
+    const list = all.filter(c=>c.group===g);
+    return {g, total:list.length, live:list.filter(c=>c.live).length};
+  });
+  info.forEach(i=>{
+    const G = groups[i.g];
+    G.small.textContent = `直播中 ${i.live}/${i.total}`;
+    G.sec.hidden = view !== null && view !== i.g;
+    G.sec.querySelector("h2").hidden = groupOrder.length === 1 && i.g === "";
+  });
+  tabsEl.hidden = groupOrder.length < 2;
+  // 分頁按鈕只在內容有變時才重建，避免每秒重繪搶走焦點
+  const sig = JSON.stringify([view, info]);
+  if(sig === tabSig) return;
+  tabSig = sig;
+  tabsEl.innerHTML = "";
+  const mk = (label, n, val)=>{
+    const b = document.createElement("button");
+    b.type = "button"; b.textContent = `${label} · ${n}`;
+    b.setAttribute("aria-pressed", String(view === val));
+    b.onclick = ()=>{ view = val; render(); };
+    tabsEl.appendChild(b);
+  };
+  mk("全部", info.reduce((a,i)=>a+i.live,0), null);
+  info.forEach(i=>mk(gLabel(i.g), i.live, i.g));
+}
+
 function render(){
   for(const c of Object.values(cards)){
     if(!c.live){ c.started = false; setMode(c,"off"); c.el.querySelector(".left").textContent=""; continue; }
@@ -153,6 +236,7 @@ function render(){
       c.el.querySelector(".cd").textContent = `${fmt(left)} 後可再試看`;
     }
   }
+  renderGroups();
 }
 
 // 每秒：只對「正在播放且分頁可見」的頻道扣時間
@@ -173,14 +257,14 @@ async function poll(){
     const liveSet = new Set(d.live || []);
     const games = d.games || {};
     bucketNow = bucket;
-    (d.channels || []).forEach(ch=>{ if(LOGIN_OK.test(ch.login) && !cards[ch.login]) build(ch); });
+    layout(d.channels || []);
     for(const c of Object.values(cards)){
       c.live = liveSet.has(c.ch.login);
       c.el.querySelectorAll(".thumb").forEach(i=>{ i.src = i.src.replace(/\?b=\d+/, "?b="+bucket); });
       c.el.querySelector(".game").textContent = c.live ? (games[c.ch.login] || "") : "";
     }
     document.getElementById("stamp").textContent =
-      "非即時資訊，資料時間 " + new Date(d.updated).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"});
+      "非即時資料，資料時間 " + new Date(d.updated).toLocaleTimeString("zh-TW",{hour:"2-digit",minute:"2-digit"});
     render();
   }catch(e){
     document.getElementById("stamp").textContent = "資料暫時無法取得";
@@ -189,8 +273,5 @@ async function poll(){
 poll();
 setInterval(poll, POLL_MS);
 </script>
-
-<!-- Cloudflare Web Analytics --><script type='module' src='https://static.cloudflareinsights.com/beacon.min.js' data-cf-beacon='{"token": "3b12a3db5cb24853b868f3a8017d01a2"}'></script><!-- End Cloudflare Web Analytics -->
-
 </body>
 </html>
